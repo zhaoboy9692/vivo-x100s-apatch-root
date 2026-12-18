@@ -34,7 +34,6 @@
 | `sukisu_official_init_boot_vr.img` | `init_boot` 分区（8 MB） | 基于 Android 14 `init_boot.img` 由官方 `SukiSU-Nova v3.0.0` 执行 `--kmi android14-6.1 --block-module vr` 生成 | `c5194ab13abf17eca1c85cc63850a4ed28de284a84b24de532e7a8ffad984c8e` |
 | `APatch_11307_6ccd02f_HEAD-release-signed.apk` | 手机端 APatch 管理器 | **必须与 `apatch_11307_qwer1234.img` 配套安装**（`KP 0.14.0` 采用 `root_superkey` 哈希校验，旧版 `11142` APK 无法识别） | `ebe74d0c404d438bae4a3195708463ec70e9e4e54450b51a991cc9e735e57be5` |
 | `ksud-aarch64-linux-android` | SukiSU-Nova 官方工具 | `v3.0.0` 官方 ARM64 命令行程序，用于给任意新系统的 `init_boot.img` 打 `--block-module vr` | `61e81ce1d1508e2edbf9bcd2ec7bb5535bd4856f009509194f808631ae2e908f` |
-| `1234.img` | 干净 GKI `6.1.25` 底包 | 未打 APatch 的 `6.1.25-android14-11` 底包（64 MB），供重设 SuperKey 时使用 | `1a6e87b4f10ecdc1362c64b2944f9b74a01c70ca128921a3cbab268bc919ead3` |
 | `init_boot.img` | 干净原厂 Android 14 `init_boot` | 未修改的原厂 `init_boot` 底包（8 MB） | `05c2e442590d84d6c4ab9bd30da4397c4708ca106b832c08100a499cc3895222` |
 | `./tools_apatch_11307/` | APatch `11307` 离线修补组件 | 随仓库提供（`kpimg`、`libkptools.so`、`libmagiskboot.so`、`libkpatch.so`），支持免装 App 命令行修补新 `boot.img` | — |
 | `./scan_vendor_boot.py` | `vendor_boot` 反 Root 模块扫描器 | 随仓库提供，自动扫描新系统 `vendor_boot.img` 中的 `vr.ko` / `vklp.ko` 及依赖关系 | — |
@@ -81,31 +80,44 @@ adb -s "$SERIAL" shell '
 2. **系统与内核版本**：Android 14 / OriginOS 4（如 `PD2309_A_14.0.24.25.W10.V000L1` 或同系 `6.1.xx-android14-11`）；
 3. **解锁状态**：`orange`。
 
-### 2. 三步刷入与开机激活
+### 2. 四步刷入、清除数据与开机激活
+
+#### 第 1 步：校验镜像 SHA-256 并切入用户态 `fastbootd`
 ```bash
-# 1. 校验镜像 SHA-256（macOS 用 shasum -a 256，Linux 用 sha256sum）
+# macOS 用 shasum -a 256，Linux 用 sha256sum
 shasum -a 256 ./sukisu_official_init_boot_vr.img ./apatch_11307_qwer1234.img
 
-# 2. 进入用户态 fastbootd 并确认状态
-adb -s "$SERIAL" reboot fastboot
+# 从系统进入：adb -s "$SERIAL" reboot fastboot
+# 若手机已在普通白色 Fastboot 界面，直接执行下面命令即可自动切入 fastbootd：
+fastboot -s "$SERIAL" reboot fastboot
+
 fastboot -s "$SERIAL" getvar is-userspace   # 必须输出 yes！
 fastboot -s "$SERIAL" getvar current-slot   # 确认当前槽位（以下以 a 为例；若为 b 则改刷 _b）
+```
 
-# 3. 刷入当前活动槽位并重启（严禁执行 set_active 切槽！）
+#### 第 2 步：刷入 `init_boot_a` 与 `boot_a` 并重启（严禁执行 `set_active` 切槽！）
+```bash
 fastboot -s "$SERIAL" flash init_boot_a ./sukisu_official_init_boot_vr.img
 fastboot -s "$SERIAL" flash boot_a ./apatch_11307_qwer1234.img
 fastboot -s "$SERIAL" reboot
 ```
-- **首次切 GKI 清数据说明**：若手机此前是 vivo 原厂 96MB 内核，首次刷入 64MB GKI（`apatch_11307_qwer1234.img`）后会自动进入 vivo Recovery，在屏幕上点一次 **“清除数据 → 清除所有数据”** 后重启即可正常进入桌面（后续同在 GKI 下更新或重刷无需再清数据）。
-- **验证 `vr.ko` 已消失并激活 APatch**：
-  ```bash
-  # 输出中不再包含 "vr " 行即证明拦截成功
-  adb -s "$SERIAL" shell 'grep -E "^(vr|mkp) " /proc/modules'
 
-  # 安装配套 APatch 11307 管理器
-  adb -s "$SERIAL" install -r ./APatch_11307_6ccd02f_HEAD-release-signed.apk
-  ```
-  打开手机上的 **APatch (`11307`)** → 点击右上角钥匙图标输入超级密钥 **`qwer1234`** → 看到“内核补丁：工作中 (`0.14.0`)”后，点击下方 **“安装系统补丁 (AndroidPatch)”** → **直接安装** → 完成！
+#### 第 3 步：【首次刷入必做！】在 vivo Recovery 执行“清除数据”
+> [!IMPORTANT]
+> **首次从 vivo 原厂 96MB 内核切换刷入 64MB GKI（`apatch_11307_qwer1234.img`）后，手机重启会自动进入 vivo Recovery 界面，不清除数据将无法开机进系统！**
+> 1. 在手机屏幕 Recovery 界面点击：**清除数据 → 清除所有数据**；
+> 2. 清除完成后点击 **重启**，等待约 1~2 分钟进入系统初始桌面，完成开机引导并重新打开 **开发者选项 → USB 调试**。
+> *(注：仅首次从原厂内核切入 GKI 时需要清除一次数据；后续同在 GKI 内核下重刷或更新 `init_boot` / `boot` 均无需再清数据。)*
+
+#### 第 4 步：开机验证 `vr.ko` 已消失并激活 APatch `11307`
+```bash
+# 1. 输出中不再包含 "vr " 行即证明拦截成功
+adb -s "$SERIAL" shell 'grep -E "^(vr|mkp) " /proc/modules'
+
+# 2. 安装配套 APatch 11307 管理器（屏幕若弹出安装确认框请点继续安装）
+adb -s "$SERIAL" install -r ./APatch_11307_6ccd02f_HEAD-release-signed.apk
+```
+打开手机上的 **APatch (`11307`)** → 点击右上角钥匙图标输入超级密钥 **`qwer1234`** → 看到“内核补丁：工作中 (`0.14.0`)”后，点击下方 **“安装系统补丁 (AndroidPatch)”** → **直接安装** → 完成！
 
 ---
 
